@@ -456,6 +456,61 @@ final class SafetyIntegrationTests: XCTestCase, MigrationTestCase {
         XCTAssertEqual(titles, ["Keep me"])
     }
 
+    /// iOS can move an app's container between launches. The store, journal
+    /// and backups move together, but the journal still names the old path.
+    func test_recovery_finds_the_backup_after_the_container_moved() async throws {
+        try await assertRecoveryAfterContainerMoved(from: { _ in .default }, to: { _ in .default })
+    }
+
+    func test_recovery_finds_the_backup_in_a_custom_directory_after_the_container_moved() async throws {
+        let custom = { (container: URL) in BackupPolicy(directory: container.appending(path: "Backups")) }
+        try await assertRecoveryAfterContainerMoved(from: custom, to: custom)
+    }
+
+    /// The update that moved the container also starts using a custom directory.
+    func test_recovery_finds_a_default_backup_after_the_container_moved_and_the_policy_changed() async throws {
+        try await assertRecoveryAfterContainerMoved(
+            from: { _ in .default },
+            to: { BackupPolicy(directory: $0.appending(path: "Backups")) }
+        )
+    }
+
+    /// Fails a migration, moves the folder holding everything, then migrates
+    /// again. Each policy is built from the container's location at that time.
+    private func assertRecoveryAfterContainerMoved(
+        from oldPolicy: (URL) -> BackupPolicy,
+        to newPolicy: (URL) -> BackupPolicy
+    ) async throws {
+        let failing = MigrationPlan(schemas: [PostsSchemaV1.self, PostsSchemaV2.self]) {
+            Stage(from: PostsSchemaV1.self, to: PostsSchemaV2.self) {
+                DeleteAll(PostsSchemaV2.Post.self)
+                Assert.custom("always fails") { _ in false }
+            }
+        }
+        let root = try makeTempDirectory()
+        let before = root.appending(path: "before", directoryHint: .isDirectory)
+        let after = root.appending(path: "after", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: before, withIntermediateDirectories: true)
+        try SQLiteStoreBackup.copy(from: makeV1Store(titles: ["Keep me"]), to: before.appending(path: "app.store"))
+
+        _ = try? await SafeModelContainer.make(
+            for: Schema(versionedSchema: PostsSchemaV2.self),
+            plan: failing,
+            storeURL: before.appending(path: "app.store"),
+            backupPolicy: oldPolicy(before)
+        )
+        try FileManager.default.moveItem(at: before, to: after)
+
+        let container = try await SafeModelContainer.make(
+            for: Schema(versionedSchema: PostsSchemaV2.self),
+            plan: v1ToV2,
+            storeURL: after.appending(path: "app.store"),
+            backupPolicy: newPolicy(after)
+        )
+        let titles = try ModelContext(container).fetch(FetchDescriptor<PostsSchemaV2.Post>()).map(\.title)
+        XCTAssertEqual(titles, ["Keep me"])
+    }
+
     // MARK: - Fast path
 
     /// The fast path depends on SwiftData recording the schema's version

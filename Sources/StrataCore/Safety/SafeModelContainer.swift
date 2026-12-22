@@ -90,7 +90,7 @@ public enum SafeModelContainer {
         // 0. Crash recovery — check for an incomplete migration from a prior
         //    launch (crash, jetsam, power loss) and restore from backup if found.
         //    Must run before any new migration state is written.
-        try MigrationRecoveryCoordinator(storeURL: storeURL).checkAndRecover()
+        try MigrationRecoveryCoordinator(storeURL: storeURL, backupPolicy: backupPolicy).checkAndRecover()
 
         // 1. Static validation — cheap, runs before touching the store.
         let validationErrors = plan.validate()

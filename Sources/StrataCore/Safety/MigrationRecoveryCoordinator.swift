@@ -38,9 +38,9 @@ package struct MigrationRecoveryCoordinator: Sendable {
     private let journal: MigrationJournal
     private let backupManager: BackupManager
 
-    package init(storeURL: URL) {
+    package init(storeURL: URL, backupPolicy: BackupPolicy = .default) {
         self.journal = MigrationJournal(storeURL: storeURL)
-        self.backupManager = BackupManager(storeURL: storeURL)
+        self.backupManager = BackupManager(storeURL: storeURL, policy: backupPolicy)
     }
 
     /// Check for an incomplete prior migration and restore from backup if one
@@ -76,12 +76,21 @@ package struct MigrationRecoveryCoordinator: Sendable {
 
         // Restore the backup taken for this plan, never a newer or older one.
         if let path = journal.backupPath(forPlanID: incompletePlanID) {
-            let backupURL = URL(fileURLWithPath: path, isDirectory: true)
+            let recorded = URL(fileURLWithPath: path, isDirectory: true)
+            // The recorded path is absolute, and iOS can move the app's
+            // container between launches. So also look for the same folder
+            // name (unique per backup) where this store's backups go now,
+            // and in the default place in case the policy changed too.
+            let storeURL = backupManager.storeURL
+            let relocated = [backupManager.backupRoot, BackupManager(storeURL: storeURL).backupRoot]
+                .map { $0.appending(path: recorded.lastPathComponent, directoryHint: .isDirectory) }
             // Check for the store file, not the folder: a kill while the
             // backup was being deleted after an earlier restore can leave the
             // folder empty, and that is no backup.
-            let backupStore = backupURL.appending(path: backupManager.storeURL.lastPathComponent)
-            if FileManager.default.fileExists(atPath: backupStore.path) {
+            let backupURL = ([recorded] + relocated).first {
+                FileManager.default.fileExists(atPath: $0.appending(path: storeURL.lastPathComponent).path)
+            }
+            if let backupURL {
                 StrataLog.safety.notice(
                     "[Strata] Restoring from backup: \(backupURL.path, privacy: .public)"
                 )

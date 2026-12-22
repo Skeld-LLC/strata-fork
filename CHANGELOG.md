@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Recovery couldn't find a backup after the app's container moved.** The
+  journal records the backup's absolute path, and iOS can give an app a new
+  container path, for example with an app update. Recovery then skipped the
+  restore and opened the half-migrated store. If nothing is at the recorded
+  path, it now looks for the same backup folder where the store's backups go
+  today, then in the default `.strata-backups/`.
+
 ## [0.13.1] — 2026-12-23
 
 ### Fixed
